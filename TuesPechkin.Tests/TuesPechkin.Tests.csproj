@@ -50,6 +50,9 @@
     <Compile Include="EventSubscriptionTests.cs" />
     <Compile Include="GeneralTests.cs" />
     <Compile Include="TuesPechkinTests.cs" />
+    <Compile Include="AsyncThreadSafeConverterTests.cs" />
+    <Compile Include="ConverterPoolTests.cs" />
+    <Compile Include="PerformanceComparisonTests.cs" />
   </ItemGroup>
   <ItemGroup>
     <EmbeddedResource Include="Resources\page.html" />

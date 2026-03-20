@@ -10,7 +10,7 @@
     <AppDesignerFolder>Properties</AppDesignerFolder>
     <RootNamespace>TuesPechkin</RootNamespace>
     <AssemblyName>TuesPechkin</AssemblyName>
-    <TargetFrameworkVersion>v2.0</TargetFrameworkVersion>
+    <TargetFrameworkVersion>v4.5</TargetFrameworkVersion>
     <FileAlignment>512</FileAlignment>
     <SolutionDir Condition="$(SolutionDir) == '' Or $(SolutionDir) == '*Undefined*'">..\</SolutionDir>
     <RestorePackages>true</RestorePackages>
@@ -53,6 +53,8 @@
     <Compile Include="Interfaces\ISettings.cs" />
     <Compile Include="Interfaces\IToolset.cs" />
     <Compile Include="Interfaces\IDeployment.cs" />
+    <Compile Include="Interfaces\IConverter.cs" />
+    <Compile Include="IConverterAsync.cs" />
     <Compile Include="NestingToolset.cs" />
     <Compile Include="StaticDeployment.cs" />
     <Compile Include="Util\DelegateRegistry.cs" />
@@ -69,19 +71,21 @@
     <Compile Include="Document\MarginSettings.cs" />
     <Compile Include="Document\PechkinPaperSize.cs" />
     <Compile Include="PdfToolset.cs" />
-    <Compile Include="Interfaces\IConverter.cs" />
     <Compile Include="Properties\AssemblyInfo.cs" />
     <Compile Include="WkhtmltoxBindings.cs" />
     <Compile Include="Document\GlobalSettings.cs" />
     <Compile Include="Document\ObjectSettings.cs" />
     <Compile Include="RemotingToolset.cs" />
     <Compile Include="StandardConverter.cs" />
+    <Compile Include="ThreadSafeConverter.cs" />
+    <Compile Include="AsyncThreadSafeConverter.cs" />
+    <Compile Include="ConverterPool.cs" />
+    <Compile Include="OptimizedConverterPool.cs" />
     <Compile Include="Util\Tracer.cs" />
     <Compile Include="Document\Unit.cs" />
     <Compile Include="Util\IntCallback.cs" />
     <Compile Include="Util\RetroDelegates.cs" />
     <Compile Include="Util\StringCallback.cs" />
-    <Compile Include="ThreadSafeConverter.cs" />
     <Compile Include="Util\UTF8Marshaller.cs" />
     <Compile Include="Util\VoidCallback.cs" />
     <Compile Include="Document\WebSettings.cs" />
