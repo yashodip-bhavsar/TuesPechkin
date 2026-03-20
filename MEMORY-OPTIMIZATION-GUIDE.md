@@ -26,8 +26,10 @@ Each converter instance uses **~100-200MB** of memory because it loads wkhtmltox
 - **After load**: Automatically shrinks back to minPoolSize
 
 **Example**:
+
+**ASP.NET Core:**
 ```csharp
-// ASP.NET Core Startup.cs
+// Startup.cs / Program.cs
 services.AddSingleton<IConverterAsync>(sp =>
     new OptimizedAsyncConverterPool(
         toolsetFactory: () => new RemotingToolset<PdfToolset>(
@@ -35,6 +37,30 @@ services.AddSingleton<IConverterAsync>(sp =>
         maxPoolSize: 4,        // Max 4 converters (600MB max)
         minPoolSize: 1,        // Keep 1 alive always (150MB baseline)
         converterIdleTimeout: TimeSpan.FromMinutes(5))); // Dispose after 5 min idle
+```
+
+**ASP.NET MVC 5 / .NET 4.7:**
+```csharp
+// Global.asax.cs
+public class MvcApplication : HttpApplication
+{
+    public static IConverterAsync PdfConverter { get; private set; }
+
+    protected void Application_Start()
+    {
+        PdfConverter = new OptimizedAsyncConverterPool(
+            toolsetFactory: () => new RemotingToolset<PdfToolset>(
+                new Win64EmbeddedDeployment(new TempFolderDeployment())),
+            maxPoolSize: 4,
+            minPoolSize: 1,
+            converterIdleTimeout: TimeSpan.FromMinutes(5));
+    }
+
+    protected void Application_End()
+    {
+        (PdfConverter as IDisposable)?.Dispose();
+    }
+}
 ```
 
 **Best for**:
@@ -49,6 +75,8 @@ services.AddSingleton<IConverterAsync>(sp =>
 **What it does**: Simply reduce the pool size
 
 **Example**:
+
+**ASP.NET Core:**
 ```csharp
 // Instead of poolSize: 4 (600MB)
 services.AddSingleton<IConverterAsync>(sp =>
@@ -56,6 +84,29 @@ services.AddSingleton<IConverterAsync>(sp =>
         toolsetFactory: () => new RemotingToolset<PdfToolset>(
             new Win64EmbeddedDeployment(new TempFolderDeployment())),
         poolSize: 2));  // Only 2 converters = ~300MB
+```
+
+**ASP.NET MVC 5 / .NET 4.7:**
+```csharp
+// Global.asax.cs
+public class MvcApplication : HttpApplication
+{
+    public static IConverterAsync PdfConverter { get; private set; }
+
+    protected void Application_Start()
+    {
+        // Instead of poolSize: 4 (600MB)
+        PdfConverter = new AsyncConverterPool(
+            toolsetFactory: () => new RemotingToolset<PdfToolset>(
+                new Win64EmbeddedDeployment(new TempFolderDeployment())),
+            poolSize: 2);  // Only 2 converters = ~300MB
+    }
+
+    protected void Application_End()
+    {
+        (PdfConverter as IDisposable)?.Dispose();
+    }
+}
 ```
 
 **Trade-offs**:
@@ -75,11 +126,34 @@ services.AddSingleton<IConverterAsync>(sp =>
 **What it does**: Use single async converter (no pool)
 
 **Example**:
+
+**ASP.NET Core:**
 ```csharp
 services.AddSingleton<IConverterAsync>(sp =>
     new AsyncThreadSafeConverter(
         new RemotingToolset<PdfToolset>(
             new Win64EmbeddedDeployment(new TempFolderDeployment()))));
+```
+
+**ASP.NET MVC 5 / .NET 4.7:**
+```csharp
+// Global.asax.cs
+public class MvcApplication : HttpApplication
+{
+    public static IConverterAsync PdfConverter { get; private set; }
+
+    protected void Application_Start()
+    {
+        PdfConverter = new AsyncThreadSafeConverter(
+            new RemotingToolset<PdfToolset>(
+                new Win64EmbeddedDeployment(new TempFolderDeployment())));
+    }
+
+    protected void Application_End()
+    {
+        (PdfConverter as IDisposable)?.Dispose();
+    }
+}
 ```
 
 **Memory usage**: Only **~150MB** (one converter)
@@ -102,6 +176,8 @@ services.AddSingleton<IConverterAsync>(sp =>
 **What it does**: Limit concurrent conversions in your Web API
 
 **Example**:
+
+**ASP.NET Core:**
 ```csharp
 public class PdfController : ControllerBase
 {
@@ -131,6 +207,35 @@ public class PdfController : ControllerBase
 }
 ```
 
+**ASP.NET MVC 5 / .NET 4.7:**
+```csharp
+public class PdfController : Controller
+{
+    private static readonly SemaphoreSlim _requestLimit = new SemaphoreSlim(2, 2);
+
+    public async Task<ActionResult> Generate(CancellationToken ct)
+    {
+        // Limit to 2 concurrent PDF generations
+        if (!await _requestLimit.WaitAsync(0, ct)) // Don't wait, fail fast
+        {
+            Response.StatusCode = 429;
+            return Content("Too many concurrent PDF requests. Try again later.");
+        }
+
+        try
+        {
+            var doc = new HtmlToPdfDocument { ... };
+            byte[] pdf = await MvcApplication.PdfConverter.ConvertAsync(doc, ct);
+            return File(pdf, "application/pdf", "document.pdf");
+        }
+        finally
+        {
+            _requestLimit.Release();
+        }
+    }
+}
+```
+
 **Benefits**:
 - ✅ **Controls load**: Prevents memory spikes
 - ✅ **Fast failures**: Returns 429 instead of queuing
@@ -146,58 +251,118 @@ public class PdfController : ControllerBase
 ## Recommended Configurations by Environment
 
 ### Small VPS / Shared Hosting (2GB RAM)
+
+**ASP.NET Core:**
 ```csharp
 // Option 1: Optimized pool (best)
-new OptimizedAsyncConverterPool(
+services.AddSingleton<IConverterAsync>(sp =>
+    new OptimizedAsyncConverterPool(
+        toolsetFactory: () => new RemotingToolset<PdfToolset>(...),
+        maxPoolSize: 2,
+        minPoolSize: 1,
+        converterIdleTimeout: TimeSpan.FromMinutes(3)));
+
+// Option 2: Single async converter
+services.AddSingleton<IConverterAsync>(sp =>
+    new AsyncThreadSafeConverter(...));
+
+// Memory: 150-300MB peak
+```
+
+**ASP.NET MVC 5 / .NET 4.7:**
+```csharp
+// Global.asax.cs — Application_Start()
+
+// Option 1: Optimized pool (best)
+PdfConverter = new OptimizedAsyncConverterPool(
     toolsetFactory: () => new RemotingToolset<PdfToolset>(...),
     maxPoolSize: 2,
     minPoolSize: 1,
-    converterIdleTimeout: TimeSpan.FromMinutes(3))
+    converterIdleTimeout: TimeSpan.FromMinutes(3));
 
 // Option 2: Single async converter
-new AsyncThreadSafeConverter(...)
+PdfConverter = new AsyncThreadSafeConverter(...);
 
 // Memory: 150-300MB peak
 ```
 
 ### Medium Server (4GB RAM)
+
+**ASP.NET Core:**
 ```csharp
-new OptimizedAsyncConverterPool(
+services.AddSingleton<IConverterAsync>(sp =>
+    new OptimizedAsyncConverterPool(
+        toolsetFactory: () => new RemotingToolset<PdfToolset>(...),
+        maxPoolSize: 4,
+        minPoolSize: 1,
+        converterIdleTimeout: TimeSpan.FromMinutes(5)));
+
+// Memory: 150MB baseline, 600MB peak
+```
+
+**ASP.NET MVC 5 / .NET 4.7:**
+```csharp
+// Global.asax.cs — Application_Start()
+PdfConverter = new OptimizedAsyncConverterPool(
     toolsetFactory: () => new RemotingToolset<PdfToolset>(...),
     maxPoolSize: 4,
     minPoolSize: 1,
-    converterIdleTimeout: TimeSpan.FromMinutes(5))
+    converterIdleTimeout: TimeSpan.FromMinutes(5));
 
 // Memory: 150MB baseline, 600MB peak
 ```
 
 ### Large Server (8GB+ RAM)
+
+**ASP.NET Core:**
 ```csharp
-new AsyncConverterPool(
-    toolsetFactory: () => new RemotingToolset<PdfToolset>(...),
-    poolSize: 4)
+services.AddSingleton<IConverterAsync>(sp =>
+    new AsyncConverterPool(
+        toolsetFactory: () => new RemotingToolset<PdfToolset>(...),
+        poolSize: 4));
 
 // OR for high traffic:
-new OptimizedAsyncConverterPool(
+services.AddSingleton<IConverterAsync>(sp =>
+    new OptimizedAsyncConverterPool(
+        toolsetFactory: () => new RemotingToolset<PdfToolset>(...),
+        maxPoolSize: 8,
+        minPoolSize: 2,
+        converterIdleTimeout: TimeSpan.FromMinutes(10)));
+
+// Memory: 600MB-1.2GB
+```
+
+**ASP.NET MVC 5 / .NET 4.7:**
+```csharp
+// Global.asax.cs — Application_Start()
+PdfConverter = new AsyncConverterPool(
+    toolsetFactory: () => new RemotingToolset<PdfToolset>(...),
+    poolSize: 4);
+
+// OR for high traffic:
+PdfConverter = new OptimizedAsyncConverterPool(
     toolsetFactory: () => new RemotingToolset<PdfToolset>(...),
     maxPoolSize: 8,
     minPoolSize: 2,
-    converterIdleTimeout: TimeSpan.FromMinutes(10))
+    converterIdleTimeout: TimeSpan.FromMinutes(10));
 
 // Memory: 600MB-1.2GB
 ```
 
 ### Azure App Service / AWS Elastic Beanstalk
+
+**ASP.NET Core:**
 ```csharp
-// Read pool size from configuration
+// Startup.cs / Program.cs — read pool size from configuration
 var maxPoolSize = Configuration.GetValue<int>("PdfConverter:MaxPoolSize", 4);
 var minPoolSize = Configuration.GetValue<int>("PdfConverter:MinPoolSize", 1);
 
-new OptimizedAsyncConverterPool(
-    toolsetFactory: () => new RemotingToolset<PdfToolset>(...),
-    maxPoolSize: maxPoolSize,
-    minPoolSize: minPoolSize,
-    converterIdleTimeout: TimeSpan.FromMinutes(5))
+services.AddSingleton<IConverterAsync>(sp =>
+    new OptimizedAsyncConverterPool(
+        toolsetFactory: () => new RemotingToolset<PdfToolset>(...),
+        maxPoolSize: maxPoolSize,
+        minPoolSize: minPoolSize,
+        converterIdleTimeout: TimeSpan.FromMinutes(5)));
 ```
 
 **appsettings.json**:
@@ -211,19 +376,46 @@ new OptimizedAsyncConverterPool(
 }
 ```
 
+**ASP.NET MVC 5 / .NET 4.7:**
+```csharp
+// Global.asax.cs — Application_Start()
+var maxPoolSize = int.Parse(
+    ConfigurationManager.AppSettings["PdfConverter:MaxPoolSize"] ?? "4");
+var minPoolSize = int.Parse(
+    ConfigurationManager.AppSettings["PdfConverter:MinPoolSize"] ?? "1");
+var idleMinutes = int.Parse(
+    ConfigurationManager.AppSettings["PdfConverter:IdleTimeoutMinutes"] ?? "5");
+
+PdfConverter = new OptimizedAsyncConverterPool(
+    toolsetFactory: () => new RemotingToolset<PdfToolset>(...),
+    maxPoolSize: maxPoolSize,
+    minPoolSize: minPoolSize,
+    converterIdleTimeout: TimeSpan.FromMinutes(idleMinutes));
+```
+
+**Web.config**:
+```xml
+<appSettings>
+  <add key="PdfConverter:MaxPoolSize" value="4" />
+  <add key="PdfConverter:MinPoolSize" value="1" />
+  <add key="PdfConverter:IdleTimeoutMinutes" value="5" />
+</appSettings>
+```
+
 ---
 
 ## Advanced: Dynamic Pool Sizing
 
 Adjust pool size based on available memory:
 
+**ASP.NET Core:**
 ```csharp
 public static class ConverterPoolFactory
 {
     public static IConverterAsync CreateOptimalPool(
         Func<IToolset> toolsetFactory)
     {
-        // Get available memory
+        // Get available memory (GC.GetGCMemoryInfo available in .NET Core 3+ / .NET 5+)
         var memoryInfo = GC.GetGCMemoryInfo();
         var availableMemoryGB = memoryInfo.TotalAvailableMemoryBytes / 1024.0 / 1024.0 / 1024.0;
 
@@ -261,11 +453,66 @@ public static class ConverterPoolFactory
     }
 }
 
-// Usage in Startup.cs
+// Usage in Startup.cs / Program.cs
 services.AddSingleton<IConverterAsync>(sp =>
     ConverterPoolFactory.CreateOptimalPool(
         () => new RemotingToolset<PdfToolset>(
             new Win64EmbeddedDeployment(new TempFolderDeployment()))));
+```
+
+**ASP.NET MVC 5 / .NET 4.7:**
+```csharp
+// .NET 4.7 — GC.GetGCMemoryInfo() is not available; use PerformanceCounter instead
+public static class ConverterPoolFactory
+{
+    public static IConverterAsync CreateOptimalPool(
+        Func<IToolset> toolsetFactory)
+    {
+        // Query available physical memory via PerformanceCounter
+        long availableBytes;
+        using (var counter = new System.Diagnostics.PerformanceCounter("Memory", "Available Bytes"))
+            availableBytes = (long)counter.NextValue();
+
+        var availableMemoryGB = availableBytes / 1024.0 / 1024.0 / 1024.0;
+
+        int maxPoolSize;
+        int minPoolSize;
+
+        if (availableMemoryGB < 2)
+        {
+            // Low memory: 1-2 converters
+            maxPoolSize = 2;
+            minPoolSize = 1;
+        }
+        else if (availableMemoryGB < 4)
+        {
+            // Medium memory: 2-4 converters
+            maxPoolSize = 4;
+            minPoolSize = 1;
+        }
+        else
+        {
+            // High memory: 4-8 converters
+            maxPoolSize = 8;
+            minPoolSize = 2;
+        }
+
+        Tracer.Trace(string.Format(
+            "Creating pool based on {0:F1}GB available memory: min={1}, max={2}",
+            availableMemoryGB, minPoolSize, maxPoolSize));
+
+        return new OptimizedAsyncConverterPool(
+            toolsetFactory,
+            maxPoolSize: maxPoolSize,
+            minPoolSize: minPoolSize,
+            converterIdleTimeout: TimeSpan.FromMinutes(5));
+    }
+}
+
+// Usage in Global.asax.cs — Application_Start()
+MvcApplication.PdfConverter = ConverterPoolFactory.CreateOptimalPool(
+    () => new RemotingToolset<PdfToolset>(
+        new Win64EmbeddedDeployment(new TempFolderDeployment())));
 ```
 
 ---
@@ -273,6 +520,8 @@ services.AddSingleton<IConverterAsync>(sp =>
 ## Monitoring Pool Health
 
 ### Track Pool Statistics
+
+**ASP.NET Core:**
 ```csharp
 [ApiController]
 [Route("api/[controller]")]
@@ -307,7 +556,38 @@ public class DiagnosticsController : ControllerBase
 }
 ```
 
+**ASP.NET Web API 2 / .NET 4.7:**
+```csharp
+[RoutePrefix("api/diagnostics")]
+public class DiagnosticsController : ApiController
+{
+    [HttpGet]
+    [Route("pool-status")]
+    public IHttpActionResult GetPoolStatus()
+    {
+        var pool = MvcApplication.PdfConverter as OptimizedAsyncConverterPool;
+        if (pool == null)
+        {
+            return Ok(new { type = "Not using OptimizedAsyncConverterPool" });
+        }
+
+        var stats = pool.GetStatistics();
+        return Ok(new
+        {
+            currentConverters = stats.CurrentConverterCount,
+            available = stats.AvailableConverters,
+            maxPoolSize = stats.MaxPoolSize,
+            minPoolSize = stats.MinPoolSize,
+            availableSlots = stats.AvailableSlots,
+            utilizationPercent = (stats.CurrentConverterCount * 100.0 / stats.MaxPoolSize)
+        });
+    }
+}
+```
+
 ### Application Insights / Logging
+
+**ASP.NET Core:**
 ```csharp
 public class PdfController : ControllerBase
 {
@@ -346,12 +626,51 @@ public class PdfController : ControllerBase
 }
 ```
 
+**ASP.NET MVC 5 / .NET 4.7 (using log4net):**
+```csharp
+public class PdfController : Controller
+{
+    private static readonly log4net.ILog Log =
+        log4net.LogManager.GetLogger(typeof(PdfController));
+
+    public async Task<ActionResult> Generate(CancellationToken ct)
+    {
+        var sw = Stopwatch.StartNew();
+        long memoryBefore = GC.GetTotalMemory(false);
+
+        try
+        {
+            var doc = new HtmlToPdfDocument { ... };
+            byte[] pdf = await MvcApplication.PdfConverter.ConvertAsync(doc, ct);
+
+            long memoryAfter = GC.GetTotalMemory(false);
+            sw.Stop();
+
+            Log.InfoFormat(
+                "PDF generated: {0}KB, Duration: {1}ms, Memory: {2:F2}MB",
+                pdf.Length / 1024,
+                sw.ElapsedMilliseconds,
+                (memoryAfter - memoryBefore) / 1024.0 / 1024.0);
+
+            return File(pdf, "application/pdf", "document.pdf");
+        }
+        catch (Exception ex)
+        {
+            Log.ErrorFormat("PDF generation failed after {0}ms: {1}",
+                sw.ElapsedMilliseconds, ex.Message);
+            throw;
+        }
+    }
+}
+```
+
 ---
 
 ## Memory Pressure Detection
 
 React to memory pressure by throttling requests:
 
+**ASP.NET Core:**
 ```csharp
 public class MemoryPressureMiddleware
 {
@@ -389,8 +708,56 @@ public class MemoryPressureMiddleware
     }
 }
 
-// In Startup.cs
+// In Startup.cs / Program.cs
 app.UseMiddleware<MemoryPressureMiddleware>();
+```
+
+**ASP.NET MVC 5 / .NET 4.7 (IHttpModule):**
+```csharp
+public class MemoryPressureModule : IHttpModule
+{
+    private static readonly log4net.ILog Log =
+        log4net.LogManager.GetLogger(typeof(MemoryPressureModule));
+    private const long MEMORY_THRESHOLD_BYTES = 1L * 1024 * 1024 * 1024; // 1GB
+
+    public void Init(HttpApplication context)
+    {
+        context.BeginRequest += OnBeginRequest;
+    }
+
+    private void OnBeginRequest(object sender, EventArgs e)
+    {
+        var context = ((HttpApplication)sender).Context;
+
+        // Only check for PDF generation endpoints
+        if (context.Request.Path.StartsWith("/api/pdf", StringComparison.OrdinalIgnoreCase))
+        {
+            long usedMemory = GC.GetTotalMemory(false);
+
+            if (usedMemory > MEMORY_THRESHOLD_BYTES)
+            {
+                Log.WarnFormat(
+                    "Memory pressure detected: {0:F2}GB used, rejecting request",
+                    usedMemory / 1024.0 / 1024.0 / 1024.0);
+
+                context.Response.StatusCode = 503;
+                context.Response.Write("Server is under memory pressure. Please try again later.");
+                context.Response.End();
+            }
+        }
+    }
+
+    public void Dispose() { }
+}
+```
+
+**Web.config** — register the module:
+```xml
+<system.webServer>
+  <modules>
+    <add name="MemoryPressureModule" type="YourApp.MemoryPressureModule" />
+  </modules>
+</system.webServer>
 ```
 
 ---
